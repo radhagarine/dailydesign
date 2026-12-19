@@ -6,7 +6,7 @@
 - Landing page with pricing UI
 - 3 sample scenarios (fully functional)
 - Newsletter signup with Turso (libsql) storage
-- AI content generation (OpenAI GPT-4o-mini + Zod Structured Outputs)
+- AI content generation (Claude Opus 5.5 + Zod-validated JSON)
 - Email delivery (Resend)
 - Daily cron endpoint with pre-generation support
 - Theme rotation system (4 themes, weekly rotation)
@@ -160,8 +160,8 @@
 - **Compliance:** CAN-SPAM compliant — unsubscribe in every email
 
 ### AI
-- **Model:** GPT-4o-mini with Zod Structured Outputs (`zodResponseFormat`)
-- **Pre-generation:** Weekly cron pre-generates 7 days of content (Sunday 3 AM UTC)
+- **Model:** Claude Opus 5.5 (`claude-opus-5-5`), JSON Schema in the prompt, validated with Zod
+- **Pre-generation:** Daily cron fills the next missing day of a 7-day window (3 AM UTC)
 - **Fallback:** On-the-fly generation if no pre-generated scenario available
 
 ### Hosting
@@ -205,7 +205,7 @@ lib/
 ├── schema.ts                   # DB schema (subscribers, scenarios, emails, subscriptions)
 ├── db.ts                       # Turso/Drizzle connection
 ├── access.ts                   # Token-based access validation
-├── ai.ts                       # OpenAI scenario generation
+├── ai.ts                       # Claude scenario generation
 ├── auth.ts                     # Bearer token verification
 ├── email.ts                    # Resend email delivery
 ├── stripe.ts                   # Stripe configuration
@@ -375,7 +375,7 @@ The content format follows this structure:
 - [x] Server component with SEO metadata
 - [x] Dark theme matching site design
 - [x] Covers: email usage, no data selling
-- [x] Third-party disclosures: Stripe, Resend, Vercel, Turso, OpenAI
+- [x] Third-party disclosures: Stripe, Resend, Vercel, Turso, Anthropic
 - [x] Cookie policy (minimal cookies, no tracking)
 - [x] Data retention periods (active, unsubscribed, email logs)
 - [x] User rights (unsubscribe, data deletion, data access)

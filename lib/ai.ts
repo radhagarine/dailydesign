@@ -1,13 +1,18 @@
-import OpenAI from 'openai';
-import { zodResponseFormat } from 'openai/helpers/zod';
+import Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import { Theme, ProblemType } from './content-strategy';
 
-const openai = new OpenAI({
-    apiKey: process.env.OPENAI_API_KEY,
-});
+// Reads ANTHROPIC_API_KEY. The SDK retries 429/5xx/connection errors itself (maxRetries),
+// so the loop in generateDailyScenario only handles truncated or unparseable output.
+const anthropic = new Anthropic({ maxRetries: 3 });
 
-// ── Zod Schemas (OpenAI Structured Outputs requires all fields required + nullable for optional) ──
+const MODEL = 'claude-opus-5-5';
+
+// ── Zod Schemas (every field required; optional values are .nullable()) ──
+// The schema is sent to the model as JSON Schema inside the prompt and the response is
+// validated with Zod. Constrained decoding (output_config.format) is NOT used: this schema
+// is too large for the API's grammar compiler ("The compiled grammar is too large" 400),
+// verified 2026-12-14 against claude-opus-5-5.
 
 const FrameworkStepResponseSchema = z.object({
     level: z.enum(['bad', 'good', 'best']),
@@ -762,7 +767,7 @@ Problem Type: ${strategy.problemType}
 Difficulty: Principal
 Date: ${generatedDate}`;
 
-    const systemPrompt = [SHARED_PREAMBLE, structuralRequirements, FEW_SHOT_EXCERPT, metadata].join('\n\n');
+    const systemPrompt = [SHARED_PREAMBLE, structuralRequirements, FEW_SHOT_EXCERPT, OUTPUT_FORMAT, metadata].join('\n\n');
 
     // Build enriched user message with theme context and focus area hints
     const themeContext = THEME_CONTEXT[strategy.theme.id] || '';
@@ -796,54 +801,101 @@ ${recentTitlesSection}Important:
 
     console.log(`Generating [${strategy.problemType}] scenario for theme: ${strategy.theme.title} (${strategy.focusArea})`);
 
-    const MAX_RETRIES = 3;
+    // Retries here cover only output problems (truncation, invalid JSON, schema mismatch). Transport
+    // errors (429, 5xx, overloaded, timeouts) are retried inside the SDK.
+    const MAX_ATTEMPTS = 2;
     let lastError: unknown;
 
-    for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
         try {
-            const completion = await openai.chat.completions.parse({
-                messages: [
-                    { role: 'system', content: systemPrompt },
-                    { role: 'user', content: userMessage }
-                ],
-                model: 'gpt-4o',
-                response_format: zodResponseFormat(InterviewScenarioSchema, 'interview_scenario'),
-                temperature: 0.5,
-                max_tokens: 24000,
+            // Streaming: a ~20K-token structured response would exceed non-streaming HTTP timeouts.
+            const stream = anthropic.beta.messages.stream({
+                model: MODEL,
+                max_tokens: 64000,
+                system: systemPrompt,
+                messages: [{ role: 'user', content: userMessage }],
+                // 'summarized' keeps bytes flowing during long reasoning; with the default
+                // ('omitted') the stream can sit silent long enough to trip the SDK's idle timeout.
+                thinking: { type: 'adaptive', display: 'summarized' },
+                output_config: { effort: 'high' },
+                // On a safety-classifier decline, the API re-runs the request on a fallback model.
+                betas: ['server-side-fallback-2026-07-01'],
+                fallbacks: 'default',
             });
+            const startedAt = Date.now();
+            stream.on('streamEvent', (event) => {
+                if (event.type === 'content_block_start') {
+                    console.log(`  [+${Math.round((Date.now() - startedAt) / 1000)}s] ${event.content_block.type} block started`);
+                }
+            });
+            const message = await stream.finalMessage();
+            console.log(`  [+${Math.round((Date.now() - startedAt) / 1000)}s] stream finished`);
 
-            const message = completion.choices[0].message;
-            if (message.refusal) {
-                throw new Error(`Model refused to generate: ${message.refusal}`);
-            }
-            if (!message.parsed) {
-                throw new Error('No parsed content in response');
-            }
-
-            return message.parsed as InterviewScenario;
-        } catch (error) {
-            lastError = error;
-            const isRetryable = error instanceof Error && (
-                error.message.includes('timeout') ||
-                error.message.includes('rate_limit') ||
-                error.message.includes('overloaded') ||
-                error.message.includes('No parsed content') ||
-                error.message.includes('500') ||
-                error.message.includes('502') ||
-                error.message.includes('503') ||
-                error.message.includes('529')
+            console.log(
+                `AI generation attempt ${attempt}: model=${message.model} stop=${message.stop_reason} ` +
+                `in=${message.usage.input_tokens} out=${message.usage.output_tokens}`
             );
 
-            if (!isRetryable || attempt === MAX_RETRIES) {
-                console.error(`AI generation failed (attempt ${attempt}/${MAX_RETRIES}):`, error);
+            if (message.stop_reason === 'refusal') {
+                const details = message.stop_details;
+                throw new Error(`Model refused to generate: ${details?.category ?? 'unknown'} ${details?.explanation ?? ''}`);
+            }
+            if (message.stop_reason === 'max_tokens') {
+                // Not retried: the same request would very likely be truncated again at full cost.
+                throw new Error(`Output truncated at max_tokens (${message.usage.output_tokens} tokens)`);
+            }
+            return parseScenario(message.content);
+        } catch (error) {
+            lastError = error;
+            // The SDK has already retried transport errors; retry only output problems
+            // (truncated, invalid JSON, or schema mismatch).
+            const isRetryable = error instanceof RetryableGenerationError;
+
+            if (!isRetryable || attempt === MAX_ATTEMPTS) {
+                console.error(`AI generation failed (attempt ${attempt}/${MAX_ATTEMPTS}):`, error);
                 throw error;
             }
-
-            const delayMs = Math.min(1000 * Math.pow(2, attempt - 1), 8000);
-            console.warn(`AI generation attempt ${attempt} failed, retrying in ${delayMs}ms...`);
-            await new Promise(resolve => setTimeout(resolve, delayMs));
+            console.warn(`AI generation attempt ${attempt} failed (${(error as Error).message}), retrying...`);
         }
     }
 
     throw lastError;
+}
+
+// Instructions + JSON Schema for the response; built once, identical on every request.
+const OUTPUT_FORMAT = `## Output Format
+Respond with a single JSON object that conforms to the JSON Schema below, and nothing else: no prose before or after it, no markdown code fence. Every property is required; use null where the schema allows null and the field does not apply. Markdown is allowed inside string values.
+
+${JSON.stringify(z.toJSONSchema(InterviewScenarioSchema))}`;
+
+function parseScenario(content: Array<{ type: string }>): InterviewScenario {
+    const text = content
+        .filter((b): b is { type: 'text'; text: string } => b.type === 'text')
+        .map(b => b.text)
+        .join('')
+        .trim()
+        // Tolerate a stray code fence despite the instruction.
+        .replace(/^```(?:json)?\s*/, '')
+        .replace(/\s*```$/, '');
+
+    let json: unknown;
+    try {
+        json = JSON.parse(text);
+    } catch (error) {
+        throw new RetryableGenerationError(`Response is not valid JSON: ${(error as Error).message}`);
+    }
+
+    const result = InterviewScenarioSchema.safeParse(json);
+    if (!result.success) {
+        const issues = result.error.issues.slice(0, 5).map(i => `${i.path.join('.')}: ${i.message}`).join('; ');
+        throw new RetryableGenerationError(`Response does not match schema: ${issues}`);
+    }
+    return result.data;
+}
+
+class RetryableGenerationError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = 'RetryableGenerationError';
+    }
 }

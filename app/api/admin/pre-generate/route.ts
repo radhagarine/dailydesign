@@ -1,114 +1,36 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
-import { scenarios, generateScenarioSlug } from '@/lib/schema';
-import { generateDailyScenario } from '@/lib/ai';
-import { getDailyStrategy } from '@/lib/content-strategy';
-import { and, gte, lte, desc } from 'drizzle-orm';
+import { scenarios } from '@/lib/schema';
+import { and, gte, lte } from 'drizzle-orm';
 import { verifyBearerToken } from '@/lib/auth';
+import {
+    DEFAULT_GENERATION_LIMIT, preGenerateScenarios, summarize, addDays, startOfDay, endOfDay,
+} from '@/lib/pre-generate';
 
-export const maxDuration = 300; // 5 min for generating multiple scenarios
+export const maxDuration = 300; // one Claude generation can take several minutes
 
-function startOfDay(date: Date): Date {
-    const d = new Date(date);
-    d.setUTCHours(0, 0, 0, 0);
-    return d;
-}
-
-function endOfDay(date: Date): Date {
-    const d = new Date(date);
-    d.setUTCHours(23, 59, 59, 999);
-    return d;
-}
-
-function addDays(date: Date, days: number): Date {
-    const d = new Date(date);
-    d.setUTCDate(d.getUTCDate() + days);
-    return d;
-}
-
-async function getRecentScenarioTitles(days: number): Promise<string[]> {
-    const since = new Date();
-    since.setUTCDate(since.getUTCDate() - days);
-    const rows = await db.select({ title: scenarios.title })
-        .from(scenarios)
-        .where(gte(scenarios.generatedAt, since))
-        .orderBy(desc(scenarios.generatedAt))
-        .all();
-    return rows.map(r => r.title);
-}
-
-// POST: Generate scenarios for upcoming days
+// POST: Generate missing scenarios for upcoming days. Each call generates at most `limit`
+// scenarios (default 1, max 2): one Claude generation can take several minutes and the
+// function is capped at 300s. Call again to fill the remaining ('deferred') dates.
 export async function POST(req: Request) {
     if (!verifyBearerToken(req.headers.get('authorization'), process.env.CRON_SECRET)) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
     try {
-        const body = await req.json();
+        const body = await req.json().catch(() => ({}));
         const days = Math.min(body.days || 7, 14); // Cap at 14 days
         const startDate = body.startDate ? new Date(body.startDate) : new Date();
-        const force = body.force || false;
-
-        const results: Array<{ date: string; status: string; title?: string; slug?: string; error?: string }> = [];
-        const recentTitles = await getRecentScenarioTitles(30);
-
-        for (let i = 0; i < days; i++) {
-            const targetDate = addDays(startDate, i);
-            const dateStr = targetDate.toISOString().split('T')[0];
-            const dayStart = startOfDay(targetDate);
-            const dayEnd = endOfDay(targetDate);
-
-            // Check if scenario already exists for this date
-            if (!force) {
-                const existing = await db.select({ id: scenarios.id })
-                    .from(scenarios)
-                    .where(and(
-                        gte(scenarios.scheduledFor, dayStart),
-                        lte(scenarios.scheduledFor, dayEnd),
-                    ))
-                    .get();
-
-                if (existing) {
-                    results.push({ date: dateStr, status: 'skipped', title: 'Already exists' });
-                    continue;
-                }
-            }
-
-            try {
-                const strategy = getDailyStrategy(targetDate);
-                const scenario = await generateDailyScenario(strategy, targetDate, recentTitles);
-                const slug = generateScenarioSlug(scenario.problem.title, targetDate);
-                recentTitles.push(scenario.problem.title);
-
-                await db.insert(scenarios).values({
-                    slug,
-                    title: scenario.problem.title,
-                    content: JSON.stringify(scenario),
-                    theme: strategy.theme.id,
-                    problemType: strategy.problemType,
-                    focusArea: strategy.focusArea,
-                    scheduledFor: dayStart,
-                    scenarioStatus: 'pending',
-                }).run();
-
-                results.push({ date: dateStr, status: 'generated', title: scenario.problem.title, slug });
-            } catch (err) {
-                results.push({ date: dateStr, status: 'error', error: String(err) });
-            }
-
-            // 1s delay between requests to avoid rate limiting
-            if (i < days - 1) {
-                await new Promise(resolve => setTimeout(resolve, 1000));
-            }
+        if (Number.isNaN(startDate.getTime())) {
+            return NextResponse.json({ error: 'Invalid startDate' }, { status: 400 });
         }
+        const limit = Math.max(1, Math.min(Number(body.limit) || DEFAULT_GENERATION_LIMIT, 2));
 
-        const generated = results.filter(r => r.status === 'generated').length;
-        const skipped = results.filter(r => r.status === 'skipped').length;
-        const errors = results.filter(r => r.status === 'error').length;
+        const results = await preGenerateScenarios({ days, startDate, force: body.force === true, limit });
 
         return NextResponse.json({
             success: true,
-            summary: { generated, skipped, errors, total: days },
+            summary: summarize(results),
             results,
         });
     } catch (error) {

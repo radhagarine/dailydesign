@@ -1,7 +1,11 @@
 import { NextResponse } from 'next/server';
 import { verifyBearerToken } from '@/lib/auth';
+import { preGenerateScenarios, summarize } from '@/lib/pre-generate';
 
-export const maxDuration = 300; // 5 min for generating 7 scenarios
+// Runs daily (despite the path name, kept so the cron URL doesn't change). Each run fills the
+// earliest missing date in the next 7 days with one scenario: a Claude generation can take
+// several minutes, so a whole week no longer fits in one 300s invocation.
+export const maxDuration = 300;
 
 export async function GET(req: Request) {
     if (!verifyBearerToken(req.headers.get('authorization'), process.env.CRON_SECRET)) {
@@ -9,37 +13,11 @@ export async function GET(req: Request) {
     }
 
     try {
-        // Determine base URL for internal call
-        const baseUrl = process.env.NEXT_PUBLIC_BASE_URL
-            || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000');
-
-        const response = await fetch(`${baseUrl}/api/admin/pre-generate`, {
-            method: 'POST',
-            headers: {
-                'Authorization': `Bearer ${process.env.CRON_SECRET}`,
-                'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({ days: 7 }),
-        });
-
-        const result = await response.json();
-
-        if (!response.ok) {
-            return NextResponse.json(
-                { error: 'Pre-generation failed', details: result },
-                { status: response.status }
-            );
-        }
-
-        return NextResponse.json({
-            success: true,
-            ...result,
-        });
+        // Runs at 3 AM UTC, before the 6 AM daily-challenge send, so today is filled first if missing.
+        const results = await preGenerateScenarios({ days: 7, limit: 1 });
+        return NextResponse.json({ success: true, summary: summarize(results), results });
     } catch (error) {
-        console.error('Weekly pre-generation cron failed:', error);
-        return NextResponse.json(
-            { error: 'Internal Server Error' },
-            { status: 500 }
-        );
+        console.error('Daily pre-generation cron failed:', error);
+        return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
     }
 }

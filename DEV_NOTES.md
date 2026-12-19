@@ -70,15 +70,15 @@ A new user who signs up and never receives or clicks an email link will never ha
 | Route | Schedule | Purpose |
 |-------|----------|---------|
 | `/api/cron/daily-challenge` | `0 6 * * *` | Sends full scenario to paid subscribers |
-| `/api/cron/pre-generate-weekly` | `0 3 * * 0` | Pre-generates 7 scenarios for the week ahead (Sunday 3 AM UTC) |
+| `/api/cron/pre-generate-weekly` | `0 3 * * *` | Generates one scenario for the earliest missing day in the next 7 days (daily 3 AM UTC; path name kept from the old weekly schedule) |
 | `/api/cron/weekly-teaser` | `0 10 * * 0` | Sends teaser to free subscribers (Sunday 10 AM UTC) |
 
 ### How scenario delivery works
 
-1. `pre-generate-weekly` runs every Sunday → calls `/api/admin/pre-generate` → generates 7 scenarios, stores them with `scenario_status = 'pending'` and `scheduled_for = <target date>`.
+1. `pre-generate-weekly` runs every day → calls `preGenerateScenarios()` in `lib/pre-generate.ts` → generates one scenario for the earliest missing day in the next 7 (a Claude generation can take minutes, so a whole week doesn't fit in one 300s invocation), stores it with `scenario_status = 'pending'` and `scheduled_for = <target date>`.
 2. `daily-challenge` runs each morning → checks for a `pending` scenario scheduled for today → uses it (or generates on-the-fly if none found) → sends to paid subscribers → marks scenario `sent`.
 
-**Idempotency caveat:** The daily cron's idempotency guard checks `generatedAt` (time of generation) against today's date. Pre-generated scenarios have `generatedAt` set on Sunday (when they were created), not today. On a cron retry, this guard may fail to detect the scenario was already sent, and a second email could be sent. This is a known bug.
+**Idempotency caveat:** The daily cron's idempotency guard checks `generatedAt` (time of generation) against today's date. Pre-generated scenarios have `generatedAt` set to the day they were created (up to 6 days earlier), not today. On a cron retry, this guard may fail to detect the scenario was already sent, and a second email could be sent. This is a known bug.
 
 ### Paid subscriber check
 
@@ -184,13 +184,13 @@ LIMIT 14
 ```
 - `scenario_status = 'sent'` → processed by daily cron
 - `scenario_status = 'pending'` → pre-generated, waiting for cron
-- No `pending` row for today → cron will generate on-the-fly (requires OpenAI API)
+- No `pending` row for today → cron will generate on-the-fly (requires Anthropic API)
 
 ### Common failure reasons
 
 | Symptom | Likely cause |
 |---------|-------------|
-| `emails` table has no recent rows | Cron errored before completion (OpenAI timeout, DB error) |
+| `emails` table has no recent rows | Cron errored before completion (Claude API timeout, DB error) |
 | `emails` row exists but `recipient_count = 0` | No paid subscribers found — check `subscriptions` table |
 | `send_status = 'failed'` in `email_send_log` | Resend API error — check `last_error` column |
 | Emails arrive weekly not daily | Subscriber is in free bucket — `subscriptions` table empty or Stripe webhook not configured |
@@ -247,8 +247,9 @@ ORDER BY created_at DESC;
 | `lib/content-strategy.ts` | Theme/problem-type rotation logic for daily scenarios |
 | `app/api/cron/daily-challenge/route.ts` | Daily scenario generation + email blast |
 | `app/api/cron/weekly-teaser/route.ts` | Weekly preview email for free subscribers |
-| `app/api/cron/pre-generate-weekly/route.ts` | Triggers bulk pre-generation for the week |
-| `app/api/admin/pre-generate/route.ts` | Actual pre-generation logic (POST = generate, GET = status) |
+| `lib/pre-generate.ts` | Pre-generation logic: fills missing days, at most `limit` per call |
+| `app/api/cron/pre-generate-weekly/route.ts` | Daily cron: one scenario per run |
+| `app/api/admin/pre-generate/route.ts` | Manual pre-generation (POST, `limit` 1-2 per call) and status (GET) |
 | `app/api/webhooks/stripe/route.ts` | Stripe event handler — creates/updates `subscriptions` rows |
 | `middleware.ts` | Sets `subscriber_token` cookie from `?token=` URL param; rate limiting |
 | `vercel.json` | Cron schedules and function timeouts |

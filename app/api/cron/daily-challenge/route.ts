@@ -9,7 +9,7 @@ import { getBaseUrl } from '@/lib/utils';
 import { verifyBearerToken } from '@/lib/auth';
 import { getActiveSubscribersByTier } from '@/lib/subscribers';
 
-export const maxDuration = 120;
+export const maxDuration = 300; // Claude generation can take several minutes
 
 export async function GET(req: Request) {
   if (!verifyBearerToken(req.headers.get('authorization'), process.env.CRON_SECRET)) {

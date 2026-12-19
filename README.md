@@ -8,7 +8,7 @@ Each day, subscribers receive an AI-generated system design scenario with bad/go
 
 - **Framework**: Next.js 14 (App Router)
 - **Database**: [Turso](https://turso.tech) (libsql) + [Drizzle ORM](https://orm.drizzle.team)
-- **AI**: OpenAI API (gpt-4o-mini) with Zod Structured Outputs
+- **AI**: Claude API (Claude Opus 5.5) with Zod Structured Outputs
 - **Email**: [Resend](https://resend.com)
 - **Payments**: [Stripe](https://stripe.com) (checkout + webhooks)
 - **Styling**: Tailwind CSS
@@ -20,7 +20,7 @@ Each day, subscribers receive an AI-generated system design scenario with bad/go
 
 - Node.js 18+
 - A [Turso](https://turso.tech) account and database
-- An [OpenAI](https://platform.openai.com) API key
+- An [Anthropic](https://platform.claude.com) API key
 - A [Resend](https://resend.com) API key
 
 ### 1. Clone and install
@@ -41,7 +41,7 @@ Edit `.env.local` with your credentials:
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `OPENAI_API_KEY` | Yes | OpenAI API key for scenario generation |
+| `ANTHROPIC_API_KEY` | Yes | Anthropic API key for scenario generation |
 | `RESEND_API_KEY` | Yes | Resend API key for email delivery |
 | `CRON_SECRET` | Yes | Random secret to protect cron endpoints (generate with `openssl rand -hex 32`) |
 | `TURSO_DATABASE_URL` | Yes | Turso database URL (`libsql://your-db.turso.io`) |
@@ -113,9 +113,9 @@ app/
       pre-generate/route.ts         # Manual scenario pre-generation
     cron/
       daily-challenge/route.ts      # Daily cron: generate + email
-      pre-generate-weekly/route.ts  # Weekly cron: pre-generate 7 days
+      pre-generate-weekly/route.ts  # Daily cron: fill next missing day (7-day window)
 lib/
-  ai.ts                             # OpenAI scenario generation
+  ai.ts                             # Claude scenario generation
   cookies.ts                        # Cookie-based subscriber auth helpers
   db.ts                             # Database connection (Turso)
   schema.ts                         # Drizzle ORM schema
@@ -176,7 +176,7 @@ The `vercel.json` configures two cron jobs:
 | Schedule | Endpoint | Description |
 |----------|----------|-------------|
 | `0 6 * * *` (6 AM UTC daily) | `/api/cron/daily-challenge` | Generates a scenario and emails all subscribers |
-| `0 3 * * 0` (3 AM UTC Sunday) | `/api/cron/pre-generate-weekly` | Pre-generates scenarios for the upcoming week |
+| `0 3 * * *` (3 AM UTC daily) | `/api/cron/pre-generate-weekly` | Generates one scenario for the earliest missing day in the next 7 days |
 
 To verify they're registered, go to **Settings > Cron Jobs** in your Vercel dashboard.
 
@@ -188,8 +188,8 @@ curl -H "Authorization: Bearer YOUR_CRON_SECRET" https://your-app.vercel.app/api
 
 ### Vercel Plan Considerations
 
-- **Hobby plan**: Function timeout capped at 60s. The daily challenge route needs ~120s for AI generation, so it may timeout. Consider upgrading to Pro or relying on pre-generated scenarios.
-- **Pro plan**: Supports up to 300s function timeout, which covers all routes.
+- **Hobby plan**: Function timeout capped at 60s. One Claude generation can take several minutes, so generation routes will time out. Use Pro.
+- **Pro plan**: Supports up to 300s function timeout. That fits one generation per invocation, which is why pre-generation fills one day per run.
 
 ## Granting Free Access
 

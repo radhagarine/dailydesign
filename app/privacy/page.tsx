@@ -54,7 +54,7 @@ export default function PrivacyPage() {
               <li><strong className="text-theme-text">Resend</strong> &mdash; email delivery. Resend processes your email address to deliver our daily emails.</li>
               <li><strong className="text-theme-text">Vercel</strong> &mdash; hosting. Our application is hosted on Vercel&apos;s infrastructure.</li>
               <li><strong className="text-theme-text">Turso</strong> &mdash; database hosting. Your subscriber data is stored in a Turso-hosted database.</li>
-              <li><strong className="text-theme-text">OpenAI</strong> &mdash; content generation. No subscriber data is sent to OpenAI; only content generation prompts.</li>
+              <li><strong className="text-theme-text">Anthropic</strong> &mdash; content generation. No subscriber data is sent to Anthropic; only content generation prompts.</li>
             </ul>
           </section>
 

@@ -7,7 +7,7 @@
     },
     {
       "path": "/api/cron/pre-generate-weekly",
-      "schedule": "0 3 * * 0"
+      "schedule": "0 3 * * *"
     },
     {
       "path": "/api/cron/weekly-teaser",
@@ -16,7 +16,7 @@
   ],
   "functions": {
     "app/api/cron/daily-challenge/route.ts": {
-      "maxDuration": 120
+      "maxDuration": 300
     },
     "app/api/cron/pre-generate-weekly/route.ts": {
       "maxDuration": 300
@@ -26,6 +26,9 @@
     },
     "app/api/cron/weekly-teaser/route.ts": {
       "maxDuration": 120
+    },
+    "app/api/admin/test-generate/route.ts": {
+      "maxDuration": 300
     }
   }
 }

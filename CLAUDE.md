@@ -28,7 +28,7 @@ npm run db:studio    # Open Drizzle Studio GUI
 ### Tech Stack
 - **Framework**: Next.js 14 (App Router)
 - **Database**: Turso (libsql) + Drizzle ORM
-- **AI**: OpenAI API for scenario generation
+- **AI**: Claude API (`@anthropic-ai/sdk`, `claude-opus-5-5`) for scenario generation
 - **Email**: Resend for daily delivery
 - **Payments**: Stripe (checkout + webhooks)
 - **Styling**: Tailwind CSS
@@ -37,7 +37,7 @@ npm run db:studio    # Open Drizzle Studio GUI
 
 1. **Daily Cron Job** (`/api/cron/daily-challenge`): Triggered at 6 AM UTC via Vercel Cron
    - Determines theme/problem type using `lib/content-strategy.ts` rotation logic
-   - Generates full interview scenario via OpenAI (`lib/ai.ts`)
+   - Generates full interview scenario via Claude (`lib/ai.ts`)
    - Saves to `scenarios` table with slug
    - Emails all active subscribers with personalized unsubscribe links
 
@@ -82,7 +82,7 @@ Cookie-based auth (no passwords). Clicking any email link sets a `subscriber_tok
 Required in `.env.local` (see `.env.example`):
 - `TURSO_DATABASE_URL`: Turso database connection URL
 - `TURSO_AUTH_TOKEN`: Turso authentication token
-- `OPENAI_API_KEY`: For scenario generation
+- `ANTHROPIC_API_KEY`: For scenario generation
 - `RESEND_API_KEY`: For email delivery
 - `CRON_SECRET`: Protects cron endpoint
 - Stripe keys for payments (optional for basic functionality)

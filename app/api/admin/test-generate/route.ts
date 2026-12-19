@@ -3,7 +3,7 @@ import { generateDailyScenario } from '@/lib/ai';
 import { THEMES, type ProblemType } from '@/lib/content-strategy';
 import { verifyBearerToken } from '@/lib/auth';
 
-export const maxDuration = 120;
+export const maxDuration = 300; // Claude generation can take several minutes
 
 export async function POST(req: Request) {
     if (!verifyBearerToken(req.headers.get('authorization'), process.env.CRON_SECRET)) {
